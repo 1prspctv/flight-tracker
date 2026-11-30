@@ -6,3 +6,8 @@
   from = "/api/aircraft"
   to = "/.netlify/functions/aircraft"
   status = 200
+
+[[redirects]]
+  from = "/api/notify"
+  to = "/.netlify/functions/notify"
+  status = 200
