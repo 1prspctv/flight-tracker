@@ -397,13 +397,13 @@ function routeBlock(a,r){
   if(!hasRouteCS(a))return '';
   if(r==='wait'||r===undefined)return '<div class="sub" style="margin-top:12px">Looking up departure and arrival…</div>';
   if(!r)return '<div class="sub" style="margin-top:12px">Departure and arrival aren\'t in the route databases for this flight number.</div>';
-  const c=currentLeg(a,r),many=r.stops&&r.stops.length>2;
+  const c=currentLeg(a,r);
   if(!c)return `<div class="sub warnt" style="margin-top:12px">None of the known legs for ${esc(a.cs)} match where this plane is, so its current departure and arrival are unknown.</div>`;
   if(c.stop)return `<div class="route"><div>${esc(code(c.stop))}<small>${esc(c.stop.city||c.stop.name)}</small></div></div>
   <div class="sub">On the ground at a mid-route stop for ${esc(a.cs)}, so it isn't clear yet whether it has just arrived or is about to leave.</div>`;
   const l=c.leg;
   return `<div class="route"><div>${esc(code(l.origin))}<small>${esc(l.origin.city||l.origin.name)}</small></div><i></i><div style="text-align:right">${esc(code(l.destination))}<small>${esc(l.destination.city||l.destination.name)}</small></div></div>
-  <div class="sub">${c.at==='dep'?'At the departure airport. ':c.at==='arr'?'At the arrival airport. ':''}${many?`Current leg of ${esc(a.cs)}, which flies ${esc(r.stops.join(' → '))}. Picked by position and heading.`:`Leg for ${esc(a.cs)}, checked against the plane's position.`} From ${esc(srcName(r.src))}.</div>`;
+  <div class="sub">${c.at==='dep'?'At the departure airport. ':c.at==='arr'?'At the arrival airport. ':''}${l.src==='vrs'&&r.stops&&r.stops.length>2?`Current leg of ${esc(a.cs)}, which flies ${esc(r.stops.join(' → '))}. Picked by position and heading.`:`Leg for ${esc(a.cs)}, checked against the plane's position.`} From ${esc(srcName(l.src||r.src))}.</div>`;
 }
 function routeRows(a,r){
   if(!r||r==='wait')return '';
