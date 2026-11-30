@@ -207,7 +207,7 @@ const S={lat:saved.lat??33.9416,lon:saved.lon??-118.4085,label:saved.label??'Los
   unit:saved.unit??'mi',r:saved.r??25,ac:[],hist:new Map(),src:'',sel:null,last:null,paused:false,timer:null,ctrl:null,routes:new Map(),photos:new Map(),fails:0,next:0};
 const save=()=>{try{localStorage.setItem('overhead',JSON.stringify({lat:S.lat,lon:S.lon,label:S.label,sub:S.sub,unit:S.unit,r:S.r}))}catch(e){}};
 const rNM=()=>S.unit==='mi'?S.r*NM_PER_MI:S.r;
-const fmtD=nm=>{const v=S.unit==='mi'?nm/NM_PER_MI:nm;return (v<10?v.toFixed(1):Math.round(v))+' '+S.unit};
+const fmtD=nm=>{const v=S.unit==='mi'?nm/NM_PER_MI:nm;return (v<10?v.toFixed(1):Math.round(v).toLocaleString('en-US'))+' '+S.unit};
 const fmtAlt=a=>a.ground?'Ground':a.alt==null?'–':Math.round(a.alt).toLocaleString()+' ft';
 const altColor=a=>{if(a.ground)return 'hsl(220 8% 55%)';const t=Math.max(0,Math.min(1,(a.alt??0)/40000));const h=28+t*257;return `hsl(${h} ${85-t*10}% ${48+Math.abs(t-.5)*8}%)`};
 const toRad=d=>d*Math.PI/180;
