@@ -32,13 +32,32 @@ async function aircraft(q) {
   return { status: 502, body: { error: errors.join('; ') } };
 }
 
+// Route lookup: origin and destination airports for a callsign.
+// adsbdb.com first (scheduled route by flight number), then the adsb.lol route database.
+// Both reply with airport details; this returns one shape: { src, airline, origin, destination } or { none: true }.
+const apt = (a) => a && {
+  iata: a.iata_code || a.iata || '', icao: a.icao_code || a.icao || '', name: a.name || '',
+  city: a.municipality || a.location || '', country: a.country_name || a.countryiso2 || a.country_iso_name || '',
+  lat: Number(a.latitude ?? a.lat), lon: Number(a.longitude ?? a.lon),
+};
 async function route(q) {
   const cs = String(q.callsign || '').trim().toUpperCase(), la = num(q.lat, -90, 90), lo = num(q.lon, -180, 180);
   if (!/^[A-Z0-9]{2,8}$/.test(cs) || la == null || lo == null) return { status: 400, body: { error: 'callsign, lat and lon are required' } };
+  const errors = [];
+  try {
+    const j = await getJSON(`https://api.adsbdb.com/v0/callsign/${cs}`).catch((e) => { if (e.message === 'HTTP 404') return null; throw e; });
+    const f = j && j.response && j.response.flightroute;
+    if (f && f.origin && f.destination) {
+      const al = f.airline;
+      return { status: 200, body: { src: 'adsbdb', airline: al ? { name: al.name || '', iata: al.iata || '', icao: al.icao || '' } : null, origin: apt(f.origin), destination: apt(f.destination) } };
+    }
+  } catch (e) { errors.push('adsbdb: ' + e.message); }
   try {
     const j = await getJSON('https://api.adsb.lol/api/0/routeset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ planes: [{ callsign: cs, lat: la, lng: lo }] }) });
-    return { status: 200, body: Array.isArray(j) ? j : [] };
-  } catch (e) { return { status: 502, body: { error: e.message } }; }
+    const r = Array.isArray(j) ? j[0] : null, ap = (r && r._airports) || [];
+    if (r && r.plausible !== false && ap.length >= 2) return { status: 200, body: { src: 'adsb.lol', airline: null, origin: apt(ap[0]), destination: apt(ap[ap.length - 1]) } };
+  } catch (e) { errors.push('adsb.lol: ' + e.message); }
+  return errors.length === 2 ? { status: 502, body: { error: errors.join('; ') } } : { status: 200, body: { none: true } };
 }
 
 module.exports = async function relay(q) {

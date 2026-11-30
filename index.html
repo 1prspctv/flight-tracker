@@ -105,7 +105,10 @@ h2{font:700 15px/1.2 Barlow,sans-serif;margin:0 0 8px;display:flex;justify-conte
 .big span{font-size:12px;color:var(--soft)}
 .route{margin-top:12px;display:flex;align-items:center;gap:10px;font:700 24px/1 "Barlow Condensed",sans-serif}
 .route i{flex:1;height:2px;background:repeating-linear-gradient(90deg,var(--mag) 0 6px,transparent 6px 10px)}
-.route small{display:block;font:400 12px Barlow,sans-serif;color:var(--soft);margin-top:2px}
+.route small{display:block;font:400 12px/1.3 Barlow,sans-serif;color:var(--soft);margin-top:3px;max-width:150px}
+.route>div{min-width:0}
+.rtag{color:var(--ink);font-weight:600}
+.sub.warnt{color:#b45309}
 dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 14px;margin:14px 0 0;font-size:14px}
 dt{color:var(--soft)}dd{margin:0;text-align:right;overflow-wrap:anywhere}
 .links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:14px}
@@ -276,7 +279,7 @@ function renderATC(){
 /* ---------- rendering ---------- */
 function visible(){
   const f=$('filter').value.trim().toLowerCase(),hg=$('hideGround').checked,srt=$('sort').value;
-  let v=S.ac.filter(a=>a.d<=rNM()*1.02&&(!hg||!a.ground)&&(!f||[a.cs,a.reg,a.type,a.desc,a.hex,a.op].join(' ').toLowerCase().includes(f)));
+  let v=S.ac.filter(a=>a.d<=rNM()*1.02&&(!hg||!a.ground)&&(!f||[a.cs,a.reg,a.type,a.desc,a.hex,a.op,routeText(a)].join(' ').toLowerCase().includes(f)));
   const k={dist:(x,y)=>x.d-y.d,alt:(x,y)=>(y.alt??-1)-(x.alt??-1),low:(x,y)=>(x.alt??9e9)-(y.alt??9e9),gs:(x,y)=>(y.gs??0)-(x.gs??0),cs:(x,y)=>label(x).localeCompare(label(y))}[srt];
   return v.sort((x,y)=>(emergency(y)-emergency(x))||k(x,y));
 }
@@ -285,7 +288,7 @@ function render(){
   $('sN').textContent=inRange.length;
   const c=[...inRange].sort((x,y)=>x.d-y.d)[0],h=[...inRange].filter(a=>!a.ground&&a.alt!=null).sort((x,y)=>y.alt-x.alt)[0];
   $('sC').textContent=c?fmtD(c.d):'–';$('sH').textContent=h?(h.alt/1000).toFixed(h.alt<10000?1:0)+'k ft':'–';
-  $('list').innerHTML=v.length?v.map(a=>`<li class="row${a.hex===S.sel?' sel':''}${emergency(a)?' emg':''}" data-hex="${esc(a.hex)}" tabindex="0">${icon(a,20)}<span class="cs">${esc(label(a))}${emergency(a)?' <span class="badge warn">'+esc(a.sq||a.em)+'</span>':''}</span><span class="rt"><b>${esc(fmtAlt(a))}</b></span><span class="ty">${esc([a.type,a.reg&&a.reg!==label(a)?a.reg:''].filter(Boolean).join(' · ')||'Unknown type')}</span><span class="rt"><span>${a.gs!=null?Math.round(a.gs)+' kt':'–'} · ${a.trk!=null?Math.round(a.trk)+'°':'–'} · ${esc(fmtD(a.d))}</span></span></li>`).join('')
+  $('list').innerHTML=v.length?v.map(a=>`<li class="row${a.hex===S.sel?' sel':''}${emergency(a)?' emg':''}" data-hex="${esc(a.hex)}" tabindex="0">${icon(a,20)}<span class="cs">${esc(label(a))}${emergency(a)?' <span class="badge warn">'+esc(a.sq||a.em)+'</span>':''}</span><span class="rt"><b>${esc(fmtAlt(a))}</b></span><span class="ty">${routeTag(a)}${esc([a.type,a.reg&&a.reg!==label(a)?a.reg:''].filter(Boolean).join(' · ')||'Unknown type')}</span><span class="rt"><span>${a.gs!=null?Math.round(a.gs)+' kt':'–'} · ${a.trk!=null?Math.round(a.trk)+'°':'–'} · ${esc(fmtD(a.d))}</span></span></li>`).join('')
     :`<li class="empty">${S.last?'No aircraft match right now. Try a bigger radius.':'Looking for aircraft…'}</li>`;
   const seen=new Set();
   for(const a of inRange){
@@ -308,7 +311,7 @@ function row(k,v){return v==null||v===''?'':`<dt>${k}</dt><dd>${esc(v)}</dd>`}
 function renderDetail(){
   const a=S.ac.find(x=>x.hex===S.sel)||S.selLast;const el=$('detail');if(!a){closeDetail();return}
   const lost=!S.ac.find(x=>x.hex===S.sel);const cs=a.cs, hex=a.hex;
-  const route=cs&&S.routes.get(cs),photo=S.photos.get(hex);
+  const route=cs?S.routes.get(cs):null,photo=S.photos.get(hex);
   const vr=a.vr==null?'–':(a.vr>64?'↑ ':a.vr<-64?'↓ ':'')+Math.abs(Math.round(a.vr/10)*10).toLocaleString()+' fpm';
   const sqLabel={'7500':'Hijack code','7600':'Radio failure','7700':'Emergency'}[a.sq];
   el.innerHTML=`<div class="sec"><button class="back" id="back" type="button">← All aircraft</button>
@@ -316,9 +319,9 @@ function renderDetail(){
   <div>${emergency(a)?`<span class="badge warn">${esc(sqLabel||a.em)} ${esc(a.sq)}</span>`:''}${a.mil?'<span class="badge mil">Military</span>':''}${a.ground?'<span class="badge">On ground</span>':''}${a.cat?`<span class="badge">Category ${esc(a.cat)}</span>`:''}</div></div>${icon(a,46)}</div>
   ${lost?'<div class="lost">Out of range or signal lost. Showing the last position.</div>':''}
   ${photo&&photo.src?`<div class="photo"><img src="${esc(photo.src)}" alt="Photo of ${esc(a.reg||label(a))}"><a href="${esc(photo.link)}" target="_blank" rel="noopener">© ${esc(photo.by)} · Planespotters</a></div>`:''}
-  ${route?`<div class="route"><div>${esc(route[0])}<small>${esc(route[2]||'')}</small></div><i></i><div style="text-align:right">${esc(route[1])}<small>${esc(route[3]||'')}</small></div></div><div class="sub">Likely route from the adsb.lol route database, not confirmed by the airline.</div>`:''}
+  ${routeBlock(a,route)}
   <div class="big"><div><b>${esc(fmtAlt(a))}</b><span>altitude</span></div><div><b>${a.gs!=null?Math.round(a.gs)+' kt':'–'}</b><span>${a.gs!=null?Math.round(a.gs*1.15078)+' mph ground speed':'ground speed'}</span></div><div><b>${esc(fmtD(a.d))}</b><span>${compass(a.b)} of the address</span></div></div>
-  <dl>${row('Callsign',a.cs)}${row('Registration',a.reg)}${row('ICAO hex',hex.toUpperCase())}${row('Type',a.type)}${row('Built',a.year)}${row('Squawk',a.sq)}
+  <dl>${routeRows(a,route)}${row('Callsign',a.cs)}${row('Registration',a.reg)}${row('ICAO hex',hex.toUpperCase())}${row('Type',a.type)}${row('Built',a.year)}${row('Squawk',a.sq)}
   ${row('Vertical rate',vr)}${row('Track',a.trk!=null?Math.round(a.trk)+'° '+compass(a.trk):'')}${row('Geometric altitude',a.altg!=null?Math.round(a.altg).toLocaleString()+' ft':'')}
   ${row('Autopilot altitude',a.navalt!=null?Math.round(a.navalt).toLocaleString()+' ft':'')}${row('Indicated airspeed',a.ias!=null?a.ias+' kt':'')}${row('Mach',a.mach!=null?a.mach.toFixed(3):'')}
   ${row('Position',a.lat.toFixed(4)+', '+a.lon.toFixed(4))}${row('Bearing from address',Math.round(a.b)+'°')}${row('Last position',ago(a.seen))}${row('Messages',a.msgs!=null?a.msgs.toLocaleString():'')}${row('Data from',S.src?.name)}</dl>
@@ -330,13 +333,51 @@ function renderDetail(){
   </div></div>`;
   $('back').onclick=closeDetail;
 }
+/* ---------- origin and destination ---------- */
+// S.routes: callsign -> 'wait' while looking up, null when unknown, or {src,airline,origin,destination}
+const RQ=[];let rActive=0;
+function hasRouteCS(a){return a.cs&&/^[A-Z]{3}\d/.test(a.cs)&&a.cs!==a.reg} // airline-style callsigns only, e.g. AAL135
+function aptOf(x){return x&&{iata:x.iata_code||x.iata||'',icao:x.icao_code||x.icao||'',name:x.name||'',city:x.municipality||x.location||x.city||'',country:x.country_name||x.country||'',lat:+(x.latitude??x.lat),lon:+(x.longitude??x.lon)}}
+function code(p){return p.iata||p.icao||'?'}
+function lookupRoute(a,quiet){
+  if(!hasRouteCS(a)||S.routes.has(a.cs))return;S.routes.set(a.cs,'wait');RQ.push({cs:a.cs,lat:a.lat,lon:a.lon});pumpRoutes();if(!quiet&&S.sel===a.hex)renderDetail();
+}
+async function pumpRoutes(){
+  while(rActive<2&&RQ.length){const q=RQ.shift();rActive++;
+    fetchRoute(q).then(r=>S.routes.set(q.cs,r)).catch(()=>S.routes.set(q.cs,null)).finally(()=>{rActive--;const sel=S.ac.find(x=>x.hex===S.sel);if(sel&&sel.cs===q.cs)renderDetail();queueRender();pumpRoutes()});}
+}
+async function fetchRoute(q){
+  if(!S.noRelay){const j=await getJSON(`api/aircraft?kind=route&callsign=${encodeURIComponent(q.cs)}&lat=${q.lat.toFixed(1)}&lon=${q.lon.toFixed(1)}`);return j&&j.origin&&j.destination?j:null}
+  try{const j=await getJSON('https://api.adsbdb.com/v0/callsign/'+encodeURIComponent(q.cs));const f=j.response&&j.response.flightroute;
+    if(f&&f.origin&&f.destination)return {src:'adsbdb',airline:f.airline?{name:f.airline.name||''}:null,origin:aptOf(f.origin),destination:aptOf(f.destination)}}catch(e){}
+  const j=await getJSON('https://api.adsb.lol/api/0/routeset',8000,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({planes:[{callsign:q.cs,lat:q.lat,lng:q.lon}]})});
+  const r=Array.isArray(j)?j[0]:null,ap=(r&&r._airports)||[];return r&&r.plausible!==false&&ap.length>=2?{src:'adsb.lol',airline:null,origin:aptOf(ap[0]),destination:aptOf(ap[ap.length-1])}:null;
+}
+let rqT=0;function queueRender(){if(rqT)return;rqT=setTimeout(()=>{rqT=0;if(!S.sel)render()},400)}
+function routeOf(a){const r=a.cs&&S.routes.get(a.cs);return r&&r!=='wait'?r:null}
+function routeText(a){const r=routeOf(a);return r?[code(r.origin),code(r.destination),r.origin.city,r.destination.city,r.airline?.name].join(' '):''}
+function routeTag(a){const r=routeOf(a);return r?`<span class="rtag">${esc(code(r.origin))} → ${esc(code(r.destination))}</span> · `:''}
+// Does the plane's position fit the route? Allows for detours, holding and approach paths.
+function fits(a,r){const o=r.origin,d=r.destination;if(![o.lat,o.lon,d.lat,d.lon].every(Number.isFinite))return true;const od=dist(o.lat,o.lon,d.lat,d.lon);return dist(o.lat,o.lon,a.lat,a.lon)+dist(a.lat,a.lon,d.lat,d.lon)<=od*1.3+150}
+function aptLine(p){return [p.name,[p.city,p.country].filter(Boolean).join(', ')].filter(Boolean).join(' · ')}
+function routeBlock(a,r){
+  if(!hasRouteCS(a))return '';
+  if(r==='wait'||r===undefined)return '<div class="sub" style="margin-top:12px">Looking up origin and destination…</div>';
+  if(!r)return '<div class="sub" style="margin-top:12px">Origin and destination aren\'t in the route databases for this flight number.</div>';
+  const ok=fits(a,r);
+  return `<div class="route"><div>${esc(code(r.origin))}<small>${esc(r.origin.city||r.origin.name)}</small></div><i></i><div style="text-align:right">${esc(code(r.destination))}<small>${esc(r.destination.city||r.destination.name)}</small></div></div>
+  <div class="sub${ok?'':' warnt'}">${ok?`Scheduled route for ${esc(a.cs)} from ${esc(r.src)}.`:`This is the scheduled route for ${esc(a.cs)}, but the plane's position doesn't match it, so it may be flying something else today.`}</div>`;
+}
+function routeRows(a,r){
+  if(!r||r==='wait')return '';
+  const o=r.origin,d=r.destination,togo=Number.isFinite(d.lat)?dist(a.lat,a.lon,d.lat,d.lon):null,from=Number.isFinite(o.lat)?dist(o.lat,o.lon,a.lat,a.lon):null;
+  const ids=p=>[p.iata,p.icao].filter(Boolean).join(' / ');
+  return row('Origin',`${aptLine(o)}${ids(o)?' ('+ids(o)+')':''}`)+row('Destination',`${aptLine(d)}${ids(d)?' ('+ids(d)+')':''}`)
+    +(r.airline&&r.airline.name?row('Airline',r.airline.name):'')
+    +(from!=null&&!a.ground?row('Straight-line from origin',fmtD(from)):'')+(togo!=null&&!a.ground?row('Straight-line to destination',fmtD(togo)):'');
+}
 async function enrich(a){
-  if(a.cs&&!S.routes.has(a.cs)){S.routes.set(a.cs,null);
-    try{const j=S.noRelay?await getJSON('https://api.adsb.lol/api/0/routeset',8000,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({planes:[{callsign:a.cs,lat:a.lat,lng:a.lon}]})})
-        :await getJSON(`api/aircraft?kind=route&callsign=${encodeURIComponent(a.cs)}&lat=${a.lat.toFixed(4)}&lon=${a.lon.toFixed(4)}`);
-      const r=Array.isArray(j)?j[0]:null;const codes=r&&(r._airport_codes_iata||r.airport_codes);
-      if(r&&r.plausible!==false&&codes&&codes!=='unknown'){const p=codes.split('-');const ap=r._airports||[];if(p.length>=2)S.routes.set(a.cs,[p[0],p[p.length-1],ap[0]?.location||ap[0]?.name||'',ap[ap.length-1]?.location||ap[ap.length-1]?.name||''])}
-    }catch(e){}}
+  lookupRoute(a);
   if(!S.photos.has(a.hex)){S.photos.set(a.hex,null);
     try{const j=await getJSON('https://api.planespotters.net/pub/photos/hex/'+encodeURIComponent(a.hex));const p=j.photos&&j.photos[0];
       if(p&&/^https:\/\//.test(p.thumbnail_large?.src||'')&&/^https:\/\//.test(p.link||''))S.photos.set(a.hex,{src:p.thumbnail_large.src,link:p.link,by:p.photographer||'photographer'})}catch(e){}}
@@ -362,6 +403,7 @@ async function poll(){
     for(const a of S.ac){const h=S.hist.get(a.hex)||[];const p=h[h.length-1];if(!p||p[0]!==a.lat||p[1]!==a.lon){h.push([a.lat,a.lon]);if(h.length>60)h.shift()}S.hist.set(a.hex,h)}
     if(S.sel){const a=S.ac.find(x=>x.hex===S.sel);if(a)S.selLast=a}
     $('toast')?.remove();render();
+    S.ac.filter(a=>a.d<=rNM()*1.02).sort((x,y)=>x.d-y.d).slice(0,40).forEach(a=>lookupRoute(a,true));
   }catch(e){
     if(me!==S.ctrl)return;S.fails++;
     showToast('Live data is not answering right now. Retrying. ('+e.message+')');setLive('err','Offline');
