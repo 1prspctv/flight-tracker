@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><title>probe</title><pre id="o">running</pre><script>
+const U=["https://api.adsb.lol/v2/point/47.45/-122.30/10","https://api.adsb.lol/v2/lat/47.45/lon/-122.30/dist/10","https://opendata.adsb.fi/api/v2/lat/47.45/lon/-122.30/dist/10","https://api.airplanes.live/v2/point/47.45/-122.30/10","https://api.adsb.one/v2/point/47.45/-122.30/10","https://opensky-network.org/api/states/all?lamin=47.2&lomin=-122.6&lamax=47.7&lomax=-122.0","https://api.planespotters.net/pub/photos/hex/a1b2c3"];
+(async()=>{const out=[];for(const u of U){try{const r=await fetch(u);const t=await r.text();out.push("OK "+r.status+" "+u+" "+t.slice(0,80))}catch(e){out.push("FAIL "+u+" "+e.message)}}
+try{const r=await fetch("https://api.adsb.lol/api/0/routeset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({planes:[{callsign:"ASA1",lat:47.45,lng:-122.3}]})});out.push("OK "+r.status+" routeset "+(await r.text()).slice(0,80))}catch(e){out.push("FAIL routeset "+e.message)}
+document.getElementById("o").textContent=out.join("\n")})();
+</script>
