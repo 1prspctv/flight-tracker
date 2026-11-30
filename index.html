@@ -186,7 +186,7 @@ dt{color:var(--soft)}dd{margin:0;text-align:right;overflow-wrap:anywhere}
         <label class="chk"><input type="checkbox" id="hideGround"> Hide on ground</label>
       </div>
       <ul id="list"></ul>
-      <p class="note" id="srcnote">Live positions come from free community ADS-B networks (adsb.lol, with adsb.fi and airplanes.live as backups), fetched through this site's small relay because the feeds don't accept requests straight from a web page. They allow about one request per second, so this page asks every 10 seconds and pauses while the tab is hidden. Aircraft not broadcasting a position won't appear. Origin and destination are scheduled routes for the flight number, from adsbdb.com and adsb.lol. Address search by OpenStreetMap Nominatim, map by OpenStreetMap. Not for navigation.</p>
+      <p class="note" id="srcnote">Live positions come from free community ADS-B networks (adsb.lol, with adsb.fi and airplanes.live as backups), fetched through this site's small relay because the feeds don't accept requests straight from a web page. They allow about one request per second, so this page asks every 10 seconds and pauses while the tab is hidden. Aircraft not broadcasting a position won't appear. Departure and arrival are for the leg the plane is flying now: the page takes every leg known for the flight number (Virtual Radar Server route data and adsbdb.com) and picks the one that fits the plane's position, heading and climb or descent. Address search by OpenStreetMap Nominatim, map by OpenStreetMap. Not for navigation.</p>
     </div>
     <div id="detail" hidden></div>
   </aside>
@@ -333,48 +333,86 @@ function renderDetail(){
   </div></div>`;
   $('back').onclick=closeDetail;
 }
-/* ---------- origin and destination ---------- */
-// S.routes: callsign -> 'wait' while looking up, null when unknown, or {src,airline,origin,destination}
+/* ---------- current leg: departure and arrival ---------- */
+// S.routes: callsign -> 'wait' while looking up, null when unknown, or {src,airline,stops,legs:[{origin,destination,src}]}.
+// A flight number can fly several legs a day, so the page picks the leg that fits the plane right now.
 const RQ=[];let rActive=0;
 function hasRouteCS(a){return a.cs&&/^[A-Z]{3}\d/.test(a.cs)&&a.cs!==a.reg} // airline-style callsigns only, e.g. AAL135
 function aptOf(x){return x&&{iata:x.iata_code||x.iata||'',icao:x.icao_code||x.icao||'',name:x.name||'',city:x.municipality||x.location||x.city||'',country:x.country_name||x.country||'',lat:+(x.latitude??x.lat),lon:+(x.longitude??x.lon)}}
 function code(p){return p.iata||p.icao||'?'}
 function lookupRoute(a,quiet){
-  if(!hasRouteCS(a)||S.routes.has(a.cs))return;S.routes.set(a.cs,'wait');RQ.push({cs:a.cs,lat:a.lat,lon:a.lon});pumpRoutes();if(!quiet&&S.sel===a.hex)renderDetail();
+  if(!hasRouteCS(a)||S.routes.has(a.cs))return;S.routes.set(a.cs,'wait');RQ.push({cs:a.cs});pumpRoutes();if(!quiet&&S.sel===a.hex)renderDetail();
 }
 async function pumpRoutes(){
   while(rActive<2&&RQ.length){const q=RQ.shift();rActive++;
     fetchRoute(q).then(r=>S.routes.set(q.cs,r)).catch(()=>S.routes.set(q.cs,null)).finally(()=>{rActive--;const sel=S.ac.find(x=>x.hex===S.sel);if(sel&&sel.cs===q.cs)renderDetail();queueRender();pumpRoutes()});}
 }
 async function fetchRoute(q){
-  if(!S.noRelay){const j=await getJSON(`api/aircraft?kind=route&callsign=${encodeURIComponent(q.cs)}&lat=${q.lat.toFixed(1)}&lon=${q.lon.toFixed(1)}`);return j&&j.origin&&j.destination?j:null}
+  if(!S.noRelay){const j=await getJSON(`api/aircraft?kind=route&callsign=${encodeURIComponent(q.cs)}`);return j&&Array.isArray(j.legs)&&j.legs.length?j:null}
+  // No relay (opened as a file or on static hosting): the same two sources straight from the browser.
+  const VRS='https://raw.githubusercontent.com/vradarserver/standing-data/main',legs=[];let airline=null,stops=null;
+  const txt=async u=>{const r=await fetch(u);return r.ok?r.text():''};
+  const rowOf=(t,k)=>{const i=t.indexOf('\n'+k+',');if(i<0)return null;const j=t.indexOf('\n',i+1),l=t.slice(i+1,j<0?undefined:j).replace(/\r$/,''),o=[];let c='',qt=false;for(let n=0;n<l.length;n++){const ch=l[n];if(qt){if(ch==='"')qt=false;else c+=ch}else if(ch==='"')qt=true;else if(ch===','){o.push(c);c=''}else c+=ch}o.push(c);return o};
   try{const j=await getJSON('https://api.adsbdb.com/v0/callsign/'+encodeURIComponent(q.cs));const f=j.response&&j.response.flightroute;
-    if(f&&f.origin&&f.destination)return {src:'adsbdb',airline:f.airline?{name:f.airline.name||''}:null,origin:aptOf(f.origin),destination:aptOf(f.destination)}}catch(e){}
-  const j=await getJSON('https://api.adsb.lol/api/0/routeset',8000,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({planes:[{callsign:q.cs,lat:q.lat,lng:q.lon}]})});
-  const r=Array.isArray(j)?j[0]:null,ap=(r&&r._airports)||[];return r&&r.plausible!==false&&ap.length>=2?{src:'adsb.lol',airline:null,origin:aptOf(ap[0]),destination:aptOf(ap[ap.length-1])}:null;
+    if(f&&f.origin&&f.destination){airline=f.airline?{name:f.airline.name||''}:null;legs.push({origin:aptOf(f.origin),destination:aptOf(f.destination),src:'adsbdb'})}}catch(e){}
+  try{const al=q.cs.slice(0,3),r=rowOf(await txt(`${VRS}/routes/schema-01/${al[0]}/${al}-all.csv`),q.cs),codes=r&&r[4]?r[4].split('-'):[];
+    if(codes.length>=2){const ap=await Promise.all(codes.map(async c=>{const f=rowOf(await txt(`${VRS}/airports/schema-01/${c[0]}/${c.slice(0,2)}.csv`),c);return f?{iata:f[3]||'',icao:f[2]||c,name:f[1]||'',city:f[4]||'',country:f[5]||'',lat:+f[6],lon:+f[7]}:{iata:'',icao:c,name:'',city:'',country:'',lat:NaN,lon:NaN}}));
+      stops=ap.map(code);for(let i=0;i+1<ap.length;i++)if(!legs.some(l=>l.origin.icao===ap[i].icao&&l.destination.icao===ap[i+1].icao))legs.push({origin:ap[i],destination:ap[i+1],src:'vrs'})}}catch(e){}
+  return legs.length?{src:[...new Set(legs.map(l=>l.src))].join('+'),airline,stops,legs}:null;
 }
 let rqT=0;function queueRender(){if(rqT)return;rqT=setTimeout(()=>{rqT=0;if(!S.sel)render()},400)}
-function routeOf(a){const r=a.cs&&S.routes.get(a.cs);return r&&r!=='wait'&&fits(a,r)?r:null} // only routes that fit the plane's position
-function routeText(a){const r=routeOf(a);return r?[code(r.origin),code(r.destination),r.origin.city,r.destination.city,r.airline?.name].join(' '):''}
-function routeTag(a){const r=routeOf(a);return r?`<span class="rtag">${esc(code(r.origin))} → ${esc(code(r.destination))}</span> · `:''}
-// Does the plane's position fit the route? Allows for detours, holding and approach paths.
-function fits(a,r){const o=r.origin,d=r.destination;if(![o.lat,o.lon,d.lat,d.lon].every(Number.isFinite))return true;const od=dist(o.lat,o.lon,d.lat,d.lon);return dist(o.lat,o.lon,a.lat,a.lon)+dist(a.lat,a.lon,d.lat,d.lon)<=od*1.3+150}
-function aptLine(p){return [p.name,[p.city,p.country].filter(Boolean).join(', ')].filter(Boolean).join(' · ')}
+const hasXY=p=>Number.isFinite(p.lat)&&Number.isFinite(p.lon);
+const angDiff=(x,y)=>{const d=Math.abs(((x-y)%360+360)%360);return d>180?360-d:d};
+// Pick the leg the plane is flying now. Returns {leg,at?} or {stop} (on the ground at a mid-route stop) or null (nothing fits).
+function currentLeg(a,r){
+  if(!r||r==='wait'||!r.legs)return null;
+  const legs=r.legs.filter(l=>hasXY(l.origin)&&hasXY(l.destination));if(!legs.length)return null;
+  if(a.ground){ // on the ground: it has to be at one of the route's airports
+    const apts=[...new Map(legs.flatMap(l=>[l.origin,l.destination]).map(p=>[p.icao,p])).values()];
+    const near=apts.map(p=>({p,d:dist(p.lat,p.lon,a.lat,a.lon)})).filter(x=>x.d<=6).sort((x,y)=>x.d-y.d)[0];if(!near)return null;
+    const out=legs.filter(l=>l.origin.icao===near.p.icao),inn=legs.filter(l=>l.destination.icao===near.p.icao);
+    if(out.length===1&&!inn.length)return {leg:out[0],at:'dep'};
+    if(inn.length===1&&!out.length)return {leg:inn[0],at:'arr'};
+    return {stop:near.p};
+  }
+  let best=null;
+  for(const l of legs){
+    const o=l.origin,d=l.destination,od=dist(o.lat,o.lon,d.lat,d.lon),dO=dist(o.lat,o.lon,a.lat,a.lon),dD=dist(a.lat,a.lon,d.lat,d.lon);
+    if(dO+dD>od*1.3+150)continue; // too far off the line between the two airports
+    let score=(dO+dD-od)/Math.max(od,100);
+    if(a.trk!=null&&dD>25&&dO>25){const off=angDiff(a.trk,brg(a.lat,a.lon,d.lat,d.lon));if(off>110)continue;score+=off/180} // heading away from this leg's arrival
+    if(a.vr!=null){if(a.vr<-600&&dD<150)score-=.15;if(a.vr>600&&dO<150)score-=.15} // descending near arrival, climbing near departure
+    if(!best||score<best.score)best={leg:l,score};
+  }
+  return best;
+}
+function routeOf(a){const c=a.cs&&currentLeg(a,S.routes.get(a.cs));return c&&c.leg?c.leg:null}
+function routeText(a){const l=routeOf(a),r=S.routes.get(a.cs);return l?[code(l.origin),code(l.destination),l.origin.city,l.destination.city,r&&r.airline?.name].join(' '):''}
+function routeTag(a){const l=routeOf(a);return l?`<span class="rtag">${esc(code(l.origin))} → ${esc(code(l.destination))}</span> · `:''}
+let regionName=null;try{regionName=new Intl.DisplayNames(['en'],{type:'region'})}catch(e){}
+function country(c){if(/^[A-Z]{2}$/.test(c||'')&&regionName){try{return regionName.of(c)}catch(e){}}return c||''}
+function aptLine(p){return [p.name,[p.city,country(p.country)].filter(Boolean).join(', ')].filter(Boolean).join(' · ')}
+const srcName=s=>s.split('+').map(x=>x==='vrs'?'Virtual Radar Server route data':x==='adsbdb'?'adsbdb.com':x).join(' and ');
 function routeBlock(a,r){
   if(!hasRouteCS(a))return '';
-  if(r==='wait'||r===undefined)return '<div class="sub" style="margin-top:12px">Looking up origin and destination…</div>';
-  if(!r)return '<div class="sub" style="margin-top:12px">Origin and destination aren\'t in the route databases for this flight number.</div>';
-  const ok=fits(a,r);
-  return `<div class="route"><div>${esc(code(r.origin))}<small>${esc(r.origin.city||r.origin.name)}</small></div><i></i><div style="text-align:right">${esc(code(r.destination))}<small>${esc(r.destination.city||r.destination.name)}</small></div></div>
-  <div class="sub${ok?'':' warnt'}">${ok?`Scheduled route for ${esc(a.cs)} from ${esc(r.src)}.`:`This is the scheduled route for ${esc(a.cs)}, but the plane's position doesn't match it, so it may be flying something else today.`}</div>`;
+  if(r==='wait'||r===undefined)return '<div class="sub" style="margin-top:12px">Looking up departure and arrival…</div>';
+  if(!r)return '<div class="sub" style="margin-top:12px">Departure and arrival aren\'t in the route databases for this flight number.</div>';
+  const c=currentLeg(a,r),many=r.stops&&r.stops.length>2;
+  if(!c)return `<div class="sub warnt" style="margin-top:12px">None of the known legs for ${esc(a.cs)} match where this plane is, so its current departure and arrival are unknown.</div>`;
+  if(c.stop)return `<div class="route"><div>${esc(code(c.stop))}<small>${esc(c.stop.city||c.stop.name)}</small></div></div>
+  <div class="sub">On the ground at a mid-route stop for ${esc(a.cs)}, so it isn't clear yet whether it has just arrived or is about to leave.</div>`;
+  const l=c.leg;
+  return `<div class="route"><div>${esc(code(l.origin))}<small>${esc(l.origin.city||l.origin.name)}</small></div><i></i><div style="text-align:right">${esc(code(l.destination))}<small>${esc(l.destination.city||l.destination.name)}</small></div></div>
+  <div class="sub">${c.at==='dep'?'At the departure airport. ':c.at==='arr'?'At the arrival airport. ':''}${many?`Current leg of ${esc(a.cs)}, which flies ${esc(r.stops.join(' → '))}. Picked by position and heading.`:`Leg for ${esc(a.cs)}, checked against the plane's position.`} From ${esc(srcName(r.src))}.</div>`;
 }
 function routeRows(a,r){
   if(!r||r==='wait')return '';
-  const o=r.origin,d=r.destination,togo=Number.isFinite(d.lat)?dist(a.lat,a.lon,d.lat,d.lon):null,from=Number.isFinite(o.lat)?dist(o.lat,o.lon,a.lat,a.lon):null;
+  const c=currentLeg(a,r);if(!c||!c.leg)return r.airline&&r.airline.name?row('Airline',r.airline.name):'';
+  const o=c.leg.origin,d=c.leg.destination,togo=dist(a.lat,a.lon,d.lat,d.lon),from=dist(o.lat,o.lon,a.lat,a.lon);
   const ids=p=>[p.iata,p.icao].filter(Boolean).join(' / ');
-  return row('Origin',`${aptLine(o)}${ids(o)?' ('+ids(o)+')':''}`)+row('Destination',`${aptLine(d)}${ids(d)?' ('+ids(d)+')':''}`)
+  return row('Departure',`${aptLine(o)}${ids(o)?' ('+ids(o)+')':''}`)+row('Arrival',`${aptLine(d)}${ids(d)?' ('+ids(d)+')':''}`)
     +(r.airline&&r.airline.name?row('Airline',r.airline.name):'')
-    +(fits(a,r)&&!a.ground?(from!=null?row('Straight-line from origin',fmtD(from)):'')+(togo!=null?row('Straight-line to destination',fmtD(togo)):''):'');
+    +(!a.ground?row('Straight-line from departure',fmtD(from))+row('Straight-line to arrival',fmtD(togo)):'');
 }
 async function enrich(a){
   lookupRoute(a);

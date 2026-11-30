@@ -32,31 +32,96 @@ async function aircraft(q) {
   return { status: 502, body: { error: errors.join('; ') } };
 }
 
-// Route lookup: origin and destination airports for a callsign.
-// adsbdb.com first (scheduled route by flight number), then the adsb.lol route database.
-// Both reply with airport details; this returns one shape: { src, airline, origin, destination } or { none: true }.
+// Route lookup: the legs a callsign is known to fly, so the page can pick the current leg.
+// Many flight numbers fly several legs in a day (for example SWA1003 is KTPA-KBWI-KDTW), so a single
+// "origin and destination" for the flight number is often wrong. This returns every leg, each with
+// airport coordinates, and the page picks the one that fits the plane's position, heading and climb or descent.
+// Sources (keyless): the Virtual Radar Server standing data on GitHub (multi-leg routes and airports),
+// and adsbdb.com (one route per callsign, plus the airline name).
+const VRS = 'https://raw.githubusercontent.com/vradarserver/standing-data/main';
+const memo = new Map(); // url -> { at, p } : warm instances reuse files for 6 hours
+function cachedText(url) {
+  const hit = memo.get(url);
+  if (hit && Date.now() - hit.at < 6 * 3600e3) return hit.p;
+  const p = (async () => {
+    const c = new AbortController(); const t = setTimeout(() => c.abort(), 8000);
+    try {
+      const r = await fetch(url, { signal: c.signal, headers: { 'User-Agent': 'overhead-flight-tracker' } });
+      if (r.status === 404) return '';
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return await r.text();
+    } finally { clearTimeout(t); }
+  })();
+  memo.set(url, { at: Date.now(), p });
+  p.catch(() => memo.delete(url));
+  if (memo.size > 300) memo.delete(memo.keys().next().value);
+  return p;
+}
+function csvLine(line) { // handles quoted fields such as "Dewitt Field,Old Town Municipal Airport"
+  const out = []; let cur = '', q = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (q) { if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; }
+    else if (ch === '"') q = true; else if (ch === ',') { out.push(cur); cur = ''; } else cur += ch;
+  }
+  out.push(cur); return out.map((x) => x.trim());
+}
+function findRow(text, key) {
+  const i = text.indexOf('\n' + key + ',');
+  if (i < 0) return null;
+  const j = text.indexOf('\n', i + 1);
+  return csvLine(text.slice(i + 1, j < 0 ? undefined : j).replace(/\r$/, ''));
+}
+async function vrsAirport(icao) {
+  if (!/^[A-Z0-9]{3,4}$/.test(icao)) return null;
+  const f = findRow(await cachedText(`${VRS}/airports/schema-01/${icao[0]}/${icao.slice(0, 2)}.csv`), icao);
+  // Code,Name,ICAO,IATA,Location,CountryISO2,Latitude,Longitude,AltitudeFeet
+  return f && { iata: f[3] || '', icao: f[2] || icao, name: f[1] || '', city: f[4] || '', country: f[5] || '', lat: Number(f[6]), lon: Number(f[7]) };
+}
+async function vrsStops(cs) {
+  const al = cs.slice(0, 3);
+  if (!/^[A-Z]{3}$/.test(al)) return null;
+  const f = findRow(await cachedText(`${VRS}/routes/schema-01/${al[0]}/${al}-all.csv`), cs);
+  // Callsign,Code,Number,AirlineCode,AirportCodes (KTPA-KBWI-KDTW)
+  return f && f[4] ? f[4].split('-').filter(Boolean) : null;
+}
 const apt = (a) => a && {
   iata: a.iata_code || a.iata || '', icao: a.icao_code || a.icao || '', name: a.name || '',
   city: a.municipality || a.location || '', country: a.country_name || a.countryiso2 || a.country_iso_name || '',
   lat: Number(a.latitude ?? a.lat), lon: Number(a.longitude ?? a.lon),
 };
 async function route(q) {
-  const cs = String(q.callsign || '').trim().toUpperCase(), la = num(q.lat, -90, 90), lo = num(q.lon, -180, 180);
-  if (!/^[A-Z0-9]{2,8}$/.test(cs) || la == null || lo == null) return { status: 400, body: { error: 'callsign, lat and lon are required' } };
-  const errors = [];
-  try {
-    const j = await getJSON(`https://api.adsbdb.com/v0/callsign/${cs}`).catch((e) => { if (e.message === 'HTTP 404') return null; throw e; });
-    const f = j && j.response && j.response.flightroute;
-    if (f && f.origin && f.destination) {
-      const al = f.airline;
-      return { status: 200, body: { src: 'adsbdb', airline: al ? { name: al.name || '', iata: al.iata || '', icao: al.icao || '' } : null, origin: apt(f.origin), destination: apt(f.destination) } };
+  const cs = String(q.callsign || '').trim().toUpperCase();
+  if (!/^[A-Z0-9]{2,8}$/.test(cs)) return { status: 400, body: { error: 'callsign is required' } };
+  const errors = []; let airline = null; const legs = []; const srcs = [];
+  const [vrs, db] = await Promise.allSettled([
+    (async () => {
+      const stops = await vrsStops(cs);
+      if (!stops || stops.length < 2) return null;
+      const apts = await Promise.all(stops.map((c) => vrsAirport(c).catch(() => null)));
+      return apts.map((a, i) => a || { iata: '', icao: stops[i], name: '', city: '', country: '', lat: NaN, lon: NaN });
+    })(),
+    getJSON(`https://api.adsbdb.com/v0/callsign/${cs}`).catch((e) => { if (e.message === 'HTTP 404') return null; throw e; }),
+  ]);
+  const f = db.status === 'fulfilled' && db.value && db.value.response && db.value.response.flightroute;
+  if (db.status === 'rejected') errors.push('adsbdb: ' + db.reason.message);
+  if (vrs.status === 'rejected') errors.push('vrs: ' + vrs.reason.message);
+  const richer = new Map(); // adsbdb has fuller airport details; use them where the same airport appears
+  if (f && f.origin && f.destination) {
+    const o = apt(f.origin), d = apt(f.destination);
+    [o, d].forEach((x) => x.icao && richer.set(x.icao, x));
+    if (f.airline) airline = { name: f.airline.name || '', iata: f.airline.iata || '', icao: f.airline.icao || '' };
+    legs.push({ origin: o, destination: d, src: 'adsbdb' }); srcs.push('adsbdb');
+  }
+  const stops = vrs.status === 'fulfilled' && vrs.value;
+  if (stops) {
+    const s = stops.map((x) => richer.get(x.icao) || x);
+    for (let i = 0; i + 1 < s.length; i++) {
+      if (!legs.some((l) => l.origin.icao === s[i].icao && l.destination.icao === s[i + 1].icao)) legs.push({ origin: s[i], destination: s[i + 1], src: 'vrs' });
     }
-  } catch (e) { errors.push('adsbdb: ' + e.message); }
-  try {
-    const j = await getJSON('https://api.adsb.lol/api/0/routeset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ planes: [{ callsign: cs, lat: la, lng: lo }] }) });
-    const r = Array.isArray(j) ? j[0] : null, ap = (r && r._airports) || [];
-    if (r && r.plausible !== false && ap.length >= 2) return { status: 200, body: { src: 'adsb.lol', airline: null, origin: apt(ap[0]), destination: apt(ap[ap.length - 1]) } };
-  } catch (e) { errors.push('adsb.lol: ' + e.message); }
+    srcs.push('vrs');
+  }
+  if (legs.length) return { status: 200, body: { src: srcs.join('+'), airline, stops: stops ? stops.map((x) => x.iata || x.icao) : null, legs } };
   return errors.length === 2 ? { status: 502, body: { error: errors.join('; ') } } : { status: 200, body: { none: true } };
 }
 
