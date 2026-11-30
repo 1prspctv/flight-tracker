@@ -186,7 +186,7 @@ dt{color:var(--soft)}dd{margin:0;text-align:right;overflow-wrap:anywhere}
         <label class="chk"><input type="checkbox" id="hideGround"> Hide on ground</label>
       </div>
       <ul id="list"></ul>
-      <p class="note" id="srcnote">Live positions come from free community ADS-B networks (adsb.lol, with adsb.fi and airplanes.live as backups), fetched through this site's small relay because the feeds don't accept requests straight from a web page. They allow about one request per second, so this page asks every 10 seconds and pauses while the tab is hidden. Aircraft not broadcasting a position won't appear. Address search by OpenStreetMap Nominatim, map by OpenStreetMap. Not for navigation.</p>
+      <p class="note" id="srcnote">Live positions come from free community ADS-B networks (adsb.lol, with adsb.fi and airplanes.live as backups), fetched through this site's small relay because the feeds don't accept requests straight from a web page. They allow about one request per second, so this page asks every 10 seconds and pauses while the tab is hidden. Aircraft not broadcasting a position won't appear. Origin and destination are scheduled routes for the flight number, from adsbdb.com and adsb.lol. Address search by OpenStreetMap Nominatim, map by OpenStreetMap. Not for navigation.</p>
     </div>
     <div id="detail" hidden></div>
   </aside>
@@ -354,7 +354,7 @@ async function fetchRoute(q){
   const r=Array.isArray(j)?j[0]:null,ap=(r&&r._airports)||[];return r&&r.plausible!==false&&ap.length>=2?{src:'adsb.lol',airline:null,origin:aptOf(ap[0]),destination:aptOf(ap[ap.length-1])}:null;
 }
 let rqT=0;function queueRender(){if(rqT)return;rqT=setTimeout(()=>{rqT=0;if(!S.sel)render()},400)}
-function routeOf(a){const r=a.cs&&S.routes.get(a.cs);return r&&r!=='wait'?r:null}
+function routeOf(a){const r=a.cs&&S.routes.get(a.cs);return r&&r!=='wait'&&fits(a,r)?r:null} // only routes that fit the plane's position
 function routeText(a){const r=routeOf(a);return r?[code(r.origin),code(r.destination),r.origin.city,r.destination.city,r.airline?.name].join(' '):''}
 function routeTag(a){const r=routeOf(a);return r?`<span class="rtag">${esc(code(r.origin))} → ${esc(code(r.destination))}</span> · `:''}
 // Does the plane's position fit the route? Allows for detours, holding and approach paths.
@@ -374,7 +374,7 @@ function routeRows(a,r){
   const ids=p=>[p.iata,p.icao].filter(Boolean).join(' / ');
   return row('Origin',`${aptLine(o)}${ids(o)?' ('+ids(o)+')':''}`)+row('Destination',`${aptLine(d)}${ids(d)?' ('+ids(d)+')':''}`)
     +(r.airline&&r.airline.name?row('Airline',r.airline.name):'')
-    +(from!=null&&!a.ground?row('Straight-line from origin',fmtD(from)):'')+(togo!=null&&!a.ground?row('Straight-line to destination',fmtD(togo)):'');
+    +(fits(a,r)&&!a.ground?(from!=null?row('Straight-line from origin',fmtD(from)):'')+(togo!=null?row('Straight-line to destination',fmtD(togo)):''):'');
 }
 async function enrich(a){
   lookupRoute(a);
