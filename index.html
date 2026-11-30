@@ -186,7 +186,7 @@ dt{color:var(--soft)}dd{margin:0;text-align:right;overflow-wrap:anywhere}
         <label class="chk"><input type="checkbox" id="hideGround"> Hide on ground</label>
       </div>
       <ul id="list"></ul>
-      <p class="note" id="srcnote">Live positions come from free community ADS-B networks (adsb.lol, with adsb.fi and airplanes.live as backups), fetched through this site's small relay because the feeds don't accept requests straight from a web page. They allow about one request per second, so this page asks every 10 seconds and pauses while the tab is hidden. Aircraft not broadcasting a position won't appear. Departure and arrival are for the leg the plane is flying now: the page takes every leg known for the flight number (Virtual Radar Server route data and adsbdb.com) and picks the one that fits the plane's position, heading and climb or descent. Address search by OpenStreetMap Nominatim, map by OpenStreetMap. Not for navigation.</p>
+      <p class="note" id="srcnote">Live positions come from free community ADS-B networks (adsb.lol, with adsb.fi and airplanes.live as backups), fetched through this site's small relay because the feeds don't accept requests straight from a web page. They allow about one request per second, so this page asks every 2 seconds and pauses while the tab is hidden. Aircraft not broadcasting a position won't appear. Departure and arrival are for the leg the plane is flying now: the page takes every leg known for the flight number (Virtual Radar Server route data and adsbdb.com) and picks the one that fits the plane's position, heading and climb or descent. Address search by OpenStreetMap Nominatim, map by OpenStreetMap. Not for navigation.</p>
     </div>
     <div id="detail" hidden></div>
   </aside>
@@ -195,7 +195,7 @@ dt{color:var(--soft)}dd{margin:0;text-align:right;overflow-wrap:anywhere}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
 {
-const NM_PER_MI=0.868976, REFRESH=10000;
+const NM_PER_MI=0.868976, REFRESH=2000;
 const $=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const AIRPORTS=JSON.parse($('apt').textContent);
@@ -440,7 +440,7 @@ async function poll(){
   try{
     const raw=await fetchAircraft();if(me!==S.ctrl)return;
     S.ac=raw.map(norm).filter(Boolean);S.last=Date.now();S.fails=0;
-    for(const a of S.ac){const h=S.hist.get(a.hex)||[];const p=h[h.length-1];if(!p||p[0]!==a.lat||p[1]!==a.lon){h.push([a.lat,a.lon]);if(h.length>60)h.shift()}S.hist.set(a.hex,h)}
+    for(const a of S.ac){const h=S.hist.get(a.hex)||[];const p=h[h.length-1];if(!p||p[0]!==a.lat||p[1]!==a.lon){h.push([a.lat,a.lon]);if(h.length>300)h.shift()}S.hist.set(a.hex,h)}
     if(S.sel){const a=S.ac.find(x=>x.hex===S.sel);if(a)S.selLast=a}
     $('toast')?.remove();render();
     S.ac.filter(a=>a.d<=rNM()*1.02).sort((x,y)=>x.d-y.d).slice(0,40).forEach(a=>lookupRoute(a,true));
