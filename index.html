@@ -183,7 +183,7 @@ dt{color:var(--soft)}dd{margin:0;text-align:right;overflow-wrap:anywhere}
         <label class="chk"><input type="checkbox" id="hideGround"> Hide on ground</label>
       </div>
       <ul id="list"></ul>
-      <p class="note" id="srcnote">Live positions come from free community ADS-B networks: airplanes.live first, then adsb.lol and adsb.fi if it fails. They allow about one request per second, so this page asks every 10 seconds and pauses while the tab is hidden. Aircraft not broadcasting a position won't appear. Address search by OpenStreetMap Nominatim, map by OpenStreetMap. Not for navigation.</p>
+      <p class="note" id="srcnote">Live positions come from free community ADS-B networks (adsb.lol, with adsb.fi and airplanes.live as backups), fetched through this site's small relay because the feeds don't accept requests straight from a web page. They allow about one request per second, so this page asks every 10 seconds and pauses while the tab is hidden. Aircraft not broadcasting a position won't appear. Address search by OpenStreetMap Nominatim, map by OpenStreetMap. Not for navigation.</p>
     </div>
     <div id="detail" hidden></div>
   </aside>
@@ -217,6 +217,7 @@ const sizeFor=a=>({A1:20,A2:24,A3:28,A4:30,A5:34,A7:24}[a.cat]||26);
 
 /* ---------- data sources ---------- */
 const SOURCES=[
+  {name:'relay',relay:true,url:(la,lo,r)=>`api/aircraft?lat=${la}&lon=${lo}&r=${r}`},
   {name:'airplanes.live',home:'https://airplanes.live',url:(la,lo,r)=>`https://api.airplanes.live/v2/point/${la}/${lo}/${r}`},
   {name:'adsb.lol',home:'https://adsb.lol',url:(la,lo,r)=>`https://api.adsb.lol/v2/point/${la}/${lo}/${r}`},
   {name:'adsb.fi',home:'https://adsb.fi',url:(la,lo,r)=>`https://opendata.adsb.fi/api/v2/lat/${la}/lon/${lo}/dist/${r}`}
@@ -226,8 +227,9 @@ async function fetchAircraft(){
   const la=S.lat.toFixed(4),lo=S.lon.toFixed(4),r=Math.min(250,Math.max(1,Math.ceil(rNM())));
   const errs=[];
   for(const s of SOURCES){
-    try{const j=await getJSON(s.url(la,lo,r));const list=j.ac||j.aircraft;if(!Array.isArray(list))throw new Error(j.error?'refused':'unexpected reply');S.src=s;return list}
-    catch(e){errs.push(s.name+': '+(e.name==='AbortError'?'timed out':e.message))}
+    if(s.relay&&S.noRelay)continue;
+    try{const j=await getJSON(s.url(la,lo,r));const list=j.ac||j.aircraft;if(!Array.isArray(list))throw new Error(j.error?'refused':'unexpected reply');S.src=s.relay?{name:String(j.src||'relay'),relay:true}:s;return list}
+    catch(e){if(s.relay&&/HTTP 404|HTTP 405|JSON|Unexpected token/.test(e.message)){S.noRelay=true;continue}errs.push(s.name+': '+(e.name==='AbortError'?'timed out':e.message))}
   }
   const err=new Error(errs.join('; '));throw err;
 }
@@ -330,7 +332,8 @@ function renderDetail(){
 }
 async function enrich(a){
   if(a.cs&&!S.routes.has(a.cs)){S.routes.set(a.cs,null);
-    try{const j=await getJSON('https://api.adsb.lol/api/0/routeset',8000,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({planes:[{callsign:a.cs,lat:a.lat,lng:a.lon}]})});
+    try{const j=S.noRelay?await getJSON('https://api.adsb.lol/api/0/routeset',8000,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({planes:[{callsign:a.cs,lat:a.lat,lng:a.lon}]})})
+        :await getJSON(`api/aircraft?kind=route&callsign=${encodeURIComponent(a.cs)}&lat=${a.lat.toFixed(4)}&lon=${a.lon.toFixed(4)}`);
       const r=Array.isArray(j)?j[0]:null;const codes=r&&(r._airport_codes_iata||r.airport_codes);
       if(r&&r.plausible!==false&&codes&&codes!=='unknown'){const p=codes.split('-');const ap=r._airports||[];if(p.length>=2)S.routes.set(a.cs,[p[0],p[p.length-1],ap[0]?.location||ap[0]?.name||'',ap[ap.length-1]?.location||ap[ap.length-1]?.name||''])}
     }catch(e){}}

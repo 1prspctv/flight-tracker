@@ -1,6 +1,0 @@
-<!doctype html><meta charset="utf-8"><title>probe</title><pre id="o">running</pre><script>
-const T="https://api.adsb.lol/v2/point/47.45/-122.30/10",T2="https://opendata.adsb.fi/api/v2/lat/47.45/lon/-122.30/dist/10";
-const P=[u=>"https://api.codetabs.com/v1/proxy/?quest="+encodeURIComponent(u),u=>"https://api.allorigins.win/raw?url="+encodeURIComponent(u),u=>"https://corsproxy.io/?url="+encodeURIComponent(u),u=>"https://api.cors.lol/?url="+encodeURIComponent(u),u=>"https://proxy.cors.sh/"+u,u=>"https://everyorigin.jwvbremen.nl/get?url="+encodeURIComponent(u)];
-(async()=>{const out=[];for(const f of P)for(const t of [T,T2]){const u=f(t);const t0=performance.now();try{const r=await fetch(u);const x=await r.text();out.push("OK "+r.status+" "+Math.round(performance.now()-t0)+"ms "+u.slice(0,60)+" "+x.slice(0,70))}catch(e){out.push("FAIL "+u.slice(0,60)+" "+e.message)}}
-document.getElementById("o").textContent=out.join("\n")})();
-</script>
