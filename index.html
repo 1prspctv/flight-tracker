@@ -45,6 +45,8 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 400px;min-height:0}
 #mapwrap{position:relative;min-height:0}
 #map{position:absolute;inset:0;background:var(--panel)}
 .leaflet-container{font:inherit}
+.osm{filter:saturate(.35) contrast(.95) brightness(1.03)}
+@media(prefers-color-scheme:dark){.osm{filter:invert(1) hue-rotate(180deg) saturate(.35) brightness(.9) contrast(.9)}}
 @media(prefers-color-scheme:dark){.leaflet-bar a{background:#232937;color:#e9edf3;border-color:#333b4b}.leaflet-control-attribution{background:rgba(15,18,24,.75)!important;color:#98a1b1}.leaflet-control-attribution a{color:#78a8ff}}
 .legend{position:absolute;left:12px;bottom:22px;z-index:500;background:color-mix(in srgb,var(--bg) 88%,transparent);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px;backdrop-filter:blur(6px)}
 .ramp{width:170px;height:8px;border-radius:4px;background:linear-gradient(90deg,hsl(28 95% 50%),hsl(75 85% 42%),hsl(165 80% 38%),hsl(215 85% 52%),hsl(285 75% 55%))}
@@ -181,7 +183,7 @@ dt{color:var(--soft)}dd{margin:0;text-align:right;overflow-wrap:anywhere}
         <label class="chk"><input type="checkbox" id="hideGround"> Hide on ground</label>
       </div>
       <ul id="list"></ul>
-      <p class="note" id="srcnote">Live positions come from free community ADS-B networks: airplanes.live first, then adsb.lol and adsb.fi if it fails. They allow about one request per second, so this page asks every 10 seconds and pauses while the tab is hidden. Aircraft not broadcasting a position won't appear. Address search by OpenStreetMap Nominatim. Not for navigation.</p>
+      <p class="note" id="srcnote">Live positions come from free community ADS-B networks: airplanes.live first, then adsb.lol and adsb.fi if it fails. They allow about one request per second, so this page asks every 10 seconds and pauses while the tab is hidden. Aircraft not broadcasting a position won't appear. Address search by OpenStreetMap Nominatim, map by OpenStreetMap. Not for navigation.</p>
     </div>
     <div id="detail" hidden></div>
   </aside>
@@ -222,12 +224,12 @@ const SOURCES=[
 async function getJSON(url,ms=9000,opt={}){const c=new AbortController();const t=setTimeout(()=>c.abort(),ms);try{const r=await fetch(url,{...opt,signal:c.signal});if(!r.ok)throw new Error('HTTP '+r.status);return await r.json()}finally{clearTimeout(t)}}
 async function fetchAircraft(){
   const la=S.lat.toFixed(4),lo=S.lon.toFixed(4),r=Math.min(250,Math.max(1,Math.ceil(rNM())));
-  let lastErr;
+  const errs=[];
   for(const s of SOURCES){
-    try{const j=await getJSON(s.url(la,lo,r));const list=j.ac||j.aircraft;if(!Array.isArray(list))throw new Error('Unexpected reply');S.src=s;return list}
-    catch(e){lastErr=e}
+    try{const j=await getJSON(s.url(la,lo,r));const list=j.ac||j.aircraft;if(!Array.isArray(list))throw new Error(j.error?'refused':'unexpected reply');S.src=s;return list}
+    catch(e){errs.push(s.name+': '+(e.name==='AbortError'?'timed out':e.message))}
   }
-  throw lastErr||new Error('No source answered');
+  const err=new Error(errs.join('; '));throw err;
 }
 function norm(a){
   if(typeof a.lat!=='number'||typeof a.lon!=='number')return null;
@@ -246,7 +248,7 @@ const emergency=a=>['7500','7600','7700'].includes(a.sq)||!!a.em;
 const map=L.map('map',{zoomControl:true,attributionControl:true,preferCanvas:false}).setView([S.lat,S.lon],10);
 const dark=matchMedia('(prefers-color-scheme: dark)');
 let tiles;
-function setTiles(){if(tiles)map.removeLayer(tiles);tiles=L.tileLayer(`https://{s}.basemaps.cartocdn.com/${dark.matches?'dark_all':'light_all'}/{z}/{x}/{y}{r}.png`,{subdomains:'abcd',maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'}).addTo(map)}
+function setTiles(){if(tiles)return;tiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,className:'osm',attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map)}
 setTiles();dark.addEventListener?.('change',()=>{setTiles();render()});
 const magenta=()=>getComputedStyle(document.documentElement).getPropertyValue('--mag').trim()||'#c4167a';
 const ring=L.circle([S.lat,S.lon],{radius:1,color:magenta(),weight:2.5,fillColor:magenta(),fillOpacity:.05,interactive:false}).addTo(map);
@@ -359,7 +361,7 @@ async function poll(){
     $('toast')?.remove();render();
   }catch(e){
     if(me!==S.ctrl)return;S.fails++;
-    showToast('Live data is not answering right now. Retrying.');setLive('err','Offline');
+    showToast('Live data is not answering right now. Retrying. ('+e.message+')');setLive('err','Offline');
   }
   schedule();
 }
