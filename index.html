@@ -379,6 +379,7 @@ function currentLeg(a,r){
   for(const l of legs){
     const o=l.origin,d=l.destination,od=dist(o.lat,o.lon,d.lat,d.lon),dO=dist(o.lat,o.lon,a.lat,a.lon),dD=dist(a.lat,a.lon,d.lat,d.lon);
     if(dO+dD>od*1.3+150)continue; // too far off the line between the two airports
+    const near=a.alt==null?Infinity:a.alt<2000?15:a.alt<6000?45:a.alt<10000?150:Infinity;if(Math.min(dO,dD)>near)continue; // low means close to this leg's departure or arrival, not passing another airport
     let score=(dO+dD-od)/Math.max(od,100);
     if(a.trk!=null&&dD>25&&dO>25){const off=angDiff(a.trk,brg(a.lat,a.lon,d.lat,d.lon));if(off>110)continue;score+=off/180} // heading away from this leg's arrival
     if(a.vr!=null){if(a.vr<-600&&dD<150)score-=.15;if(a.vr>600&&dO<150)score-=.15} // descending near arrival, climbing near departure
