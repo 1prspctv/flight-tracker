@@ -1,12 +1,12 @@
-// Text alerts: when a plane comes within a set distance (1 to 5 miles) of one address, send a text.
+// Flight alerts: when a plane comes within a set distance (1 to 5 miles) of one address, send a Telegram message.
 // A scheduler calls /api/notify about once a minute (Vercel's free plan only runs its own cron once a day,
 // so an outside scheduler such as cron-job.org does the calling). Each call:
 //   1. gets the aircraft near the address from the same feeds the page uses,
 //   2. finds airborne planes that are inside the radius now, or will pass inside it before the next call
 //      (planes cross a 1-mile circle in well under a minute, so the straight-line path is checked too),
-//   3. texts once per plane: a short-lived key in Upstash Redis remembers who was already texted,
-//   4. stops at a set number of texts per hour so a busy approach path can't run up the bill.
-// Nothing is sent unless the call carries the secret (CRON_SECRET) and a texting service is set up;
+//   3. sends one alert per plane: a short-lived key in Upstash Redis remembers which planes were already sent,
+//   4. stops at a set number of alerts per hour so a busy approach path doesn't flood the phone.
+// Nothing is sent unless the call carries the secret (CRON_SECRET) and the Telegram bot is set up;
 // otherwise it is a dry run that only reports what it would send.
 const relay = require('./_relay');
 
@@ -39,7 +39,7 @@ function closestAhead(p, home) {
   return Math.hypot(x + vx * t, y + vy * t);
 }
 
-// Same current-leg picker as the page (see index.html), so the text shows the leg the page would show.
+// Same current-leg picker as the page (see index.html), so the alert shows the leg the page would show.
 const hasXY = (p) => Number.isFinite(p.lat) && Number.isFinite(p.lon);
 function currentLeg(a, r) {
   if (!r || !r.legs) return null;
@@ -69,17 +69,16 @@ function norm(a) {
 // ---- settings -------------------------------------------------------------------------------------------
 function settings(env) {
   const radiusMi = Math.min(5, Math.max(1, Number(env.NOTIFY_RADIUS_MI) || 3));
-  const to = String(env.NOTIFY_TO || '').replace(/[^\d+]/g, '');
   return {
     lat: Number(env.NOTIFY_LAT), lon: Number(env.NOTIFY_LON), address: (env.NOTIFY_ADDRESS || '').trim(),
-    radiusMi, to: to && !to.startsWith('+') ? (to.length === 10 ? '+1' + to : '+' + to) : to,
+    radiusMi,
     maxPerHour: Math.max(1, Number(env.NOTIFY_MAX_PER_HOUR) || 10),
     repeatMin: Math.max(10, Number(env.NOTIFY_REPEAT_MIN) || 30),
     secret: env.CRON_SECRET || '',
     redisUrl: env.UPSTASH_REDIS_REST_URL || env.KV_REST_API_URL || '',
     redisToken: env.UPSTASH_REDIS_REST_TOKEN || env.KV_REST_API_TOKEN || '',
-    textbelt: env.TEXTBELT_KEY || '',
-    twilio: env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN && env.TWILIO_FROM ? { sid: env.TWILIO_ACCOUNT_SID, token: env.TWILIO_AUTH_TOKEN, from: env.TWILIO_FROM } : null,
+    botToken: (env.TELEGRAM_BOT_TOKEN || '').trim(),
+    chatId: String(env.TELEGRAM_CHAT_ID || '').trim(),
   };
 }
 
@@ -108,7 +107,7 @@ async function home(cfg) {
   return g;
 }
 
-// ---- the text --------------------------------------------------------------------------------------------
+// ---- the message --------------------------------------------------------------------------------------------
 const code = (p) => p.iata || p.icao;
 function message(p, h, leg, airline, radiusMi) {
   const mi = distNm(h.lat, h.lon, p.lat, p.lon) / NM_PER_MI, aheadMi = closestAhead(p, h) / NM_PER_MI;
@@ -121,28 +120,37 @@ function message(p, h, leg, airline, radiusMi) {
   return `Plane within ${radiusMi} mi: ${name}${bits.length ? ' (' + bits.join(', ') + ')' : ''}, ${where}${alt}.`;
 }
 
-async function sendText(cfg, body) {
-  if (cfg.textbelt) {
-    const r = await fetch('https://textbelt.com/text', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: cfg.to, message: body, key: cfg.textbelt }) });
-    const j = await r.json().catch(() => ({}));
-    if (!j.success) throw new Error('textbelt: ' + (j.error || 'HTTP ' + r.status));
-    return { via: 'textbelt', id: j.textId, left: j.quotaRemaining };
-  }
-  const t = cfg.twilio;
-  const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${t.sid}/Messages.json`, {
-    method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(t.sid + ':' + t.token).toString('base64'), 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ To: cfg.to, From: t.from, Body: body }),
-  });
+// ---- Telegram ----------------------------------------------------------------------------------------------
+async function telegram(cfg, method, params) {
+  const r = await fetch(`https://api.telegram.org/bot${cfg.botToken}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params || {}) });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error('twilio: ' + (j.message || 'HTTP ' + r.status));
-  return { via: 'twilio', id: j.sid };
+  if (!j.ok) throw new Error('telegram: ' + (j.description || 'HTTP ' + r.status));
+  return j.result;
+}
+async function sendAlert(cfg, body) {
+  const m = await telegram(cfg, 'sendMessage', { chat_id: cfg.chatId, text: body, disable_web_page_preview: true });
+  return { via: 'telegram', id: m.message_id };
+}
+// Setup helper: after messaging the bot once, this lists the chats that wrote to it, so the chat ID can be copied.
+async function findChats(env) {
+  const cfg = settings(env);
+  if (!cfg.botToken) throw new Error('Set TELEGRAM_BOT_TOKEN first');
+  const ups = await telegram(cfg, 'getUpdates', { limit: 100 });
+  const chats = new Map();
+  for (const u of ups) { const c = (u.message || u.edited_message || u.channel_post || {}).chat; if (c) chats.set(c.id, { chatId: String(c.id), name: [c.first_name, c.last_name].filter(Boolean).join(' ') || c.title || c.username || '' }); }
+  return { chats: [...chats.values()], note: chats.size ? 'Put the chatId in TELEGRAM_CHAT_ID.' : 'No messages yet: open the bot in Telegram, press Start, then load this again.' };
+}
+async function sendTest(env) {
+  const cfg = settings(env);
+  if (!cfg.botToken || !cfg.chatId) throw new Error('Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID first');
+  return sendAlert(cfg, 'Flight alerts are connected. You will get a message here when a plane comes within ' + cfg.radiusMi + ' mi.');
 }
 
 // ---- one check ---------------------------------------------------------------------------------------------
 // opts.authorized: the caller gave the secret. opts.dry: report only. Returns a JSON-able summary.
 async function check(env, opts = {}) {
   const cfg = settings(env);
-  const canSend = !!(cfg.to && (cfg.textbelt || cfg.twilio));
+  const canSend = !!(cfg.botToken && cfg.chatId);
   const live = opts.authorized && !opts.dry && canSend;
   const h = await home(cfg);
   const radiusNm = cfg.radiusMi * NM_PER_MI;
@@ -156,9 +164,9 @@ async function check(env, opts = {}) {
     .sort((a, b) => Math.min(a.now, a.ahead) - Math.min(b.now, b.ahead));
 
   const out = { address: h.label, radiusMi: cfg.radiusMi, feed: feed.body.src, mode: live ? 'live' : 'dry run', inRange: hits.length, sent: [], skipped: [] };
-  if (!opts.authorized) out.note = 'Dry run: add ?key=<CRON_SECRET> to send texts.';
-  else if (!canSend) out.note = 'Dry run: set NOTIFY_TO and TEXTBELT_KEY (or the TWILIO_ settings) to send texts.';
-  if (live && !cfg.redisUrl) out.warning = 'No Upstash Redis set up, so the same plane may be texted more than once.';
+  if (!opts.authorized) out.note = 'Dry run: add ?key=<CRON_SECRET> to send alerts.';
+  else if (!canSend) out.note = 'Dry run: set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID to send alerts.';
+  if (live && !cfg.redisUrl) out.warning = 'No Upstash Redis set up, so the same plane may be sent more than once.';
 
   const hour = 'notify:hour:' + new Date().toISOString().slice(0, 13);
   for (const { p } of hits) {
@@ -168,11 +176,11 @@ async function check(env, opts = {}) {
     if (!live) { out.sent.push({ hex: p.hex, text, sent: false }); continue; }
     // once per plane per NOTIFY_REPEAT_MIN minutes: SET .. NX only succeeds the first time
     const first = cfg.redisUrl ? await redis(cfg, 'SET', 'notify:seen:' + p.hex, '1', 'NX', 'EX', cfg.repeatMin * 60) : seenInMemory(p.hex, cfg.repeatMin);
-    if (!first) { out.skipped.push({ hex: p.hex, why: 'already texted' }); continue; }
+    if (!first) { out.skipped.push({ hex: p.hex, why: 'already sent' }); continue; }
     const n = cfg.redisUrl ? await redis(cfg, 'INCR', hour) : 0;
     if (cfg.redisUrl && n === 1) await redis(cfg, 'EXPIRE', hour, 3700);
     if (n > cfg.maxPerHour) { out.skipped.push({ hex: p.hex, why: `hourly limit of ${cfg.maxPerHour} reached` }); continue; }
-    try { out.sent.push({ hex: p.hex, text, sent: true, ...(await sendText(cfg, text)) }); }
+    try { out.sent.push({ hex: p.hex, text, sent: true, ...(await sendAlert(cfg, text)) }); }
     catch (e) {
       out.skipped.push({ hex: p.hex, why: e.message });
       if (cfg.redisUrl) await redis(cfg, 'DEL', 'notify:seen:' + p.hex).catch(() => {}); // try again next minute
@@ -187,4 +195,4 @@ function seenInMemory(hex, repeatMin) {
   memSeen.set(hex, now); return true;
 }
 
-module.exports = { check, settings, closestAhead, message, currentLeg };
+module.exports = { check, findChats, sendTest, settings, closestAhead, message, currentLeg };

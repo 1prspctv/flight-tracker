@@ -11,26 +11,32 @@ Overhead: a live flight tracker. Enter an address, pick a radius, and see every 
 
 Data: adsb.lol, adsb.fi, airplanes.live (community ADS-B, about 1 request per second allowed; the page asks every 2 seconds). Routes from the Virtual Radar Server standing data and adsbdb.com. Address search by OpenStreetMap Nominatim, map by OpenStreetMap, airports from OurAirports, photos from Planespotters. Not for navigation.
 
-## Text alerts (optional)
+## Flight alerts on Telegram (optional)
 
-`/api/notify` sends a text when a plane comes within 1 to 5 miles of one address. It does nothing until it is set up.
+`/api/notify` sends a Telegram message when a plane comes within 1 to 5 miles of one address. It does nothing until it is set up.
 
 - **How it checks:** an outside scheduler (for example cron-job.org, free) calls `/api/notify?key=<CRON_SECRET>` once a minute. Vercel's own cron runs only once a day on the free plan, so it can't do this. Each check also looks along each plane's path for the next 75 seconds, so a fast plane that crosses the circle between two checks still counts. Planes on the ground are left out.
-- **Once per plane:** Upstash Redis (free tier) remembers which planes were texted, for 30 minutes by default. It also caps texts per hour.
-- **Texting:** Textbelt (prepaid credits, no phone-number registration) or Twilio.
-- **Try it without texting:** add `&dry=1` to see what it would send.
+- **Once per plane:** Upstash Redis (free tier) remembers which planes were already sent, for 30 minutes by default. It also caps alerts per hour.
+- **Try it without sending:** add `&dry=1` to see what it would send.
 
-Vercel environment variables:
+Setup:
+
+1. In Telegram, message @BotFather, send `/newbot`, and copy the token it gives you.
+2. Open your new bot and press Start.
+3. Add the variables below in Vercel (leave out `TELEGRAM_CHAT_ID` for now) and redeploy.
+4. Open `/api/notify?key=<CRON_SECRET>&setup=chats` to see your chat ID, add it as `TELEGRAM_CHAT_ID`, and redeploy.
+5. Open `/api/notify?key=<CRON_SECRET>&setup=test` for one test message, then `&dry=1` to see what a check would send.
+6. Make a cron-job.org job that opens `/api/notify?key=<CRON_SECRET>` every minute.
 
 | Name | What it is |
 | --- | --- |
-| `CRON_SECRET` | Any long random string. The scheduler sends it as `?key=`; without it the endpoint refuses. |
+| `CRON_SECRET` | Any long random string. Calls without it are refused. |
 | `NOTIFY_ADDRESS` | The address to watch (or set `NOTIFY_LAT` and `NOTIFY_LON` instead). |
 | `NOTIFY_RADIUS_MI` | 1 to 5, default 3. |
-| `NOTIFY_TO` | The phone number to text. |
-| `TEXTBELT_KEY` | Textbelt key. Or `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and `TWILIO_FROM` for Twilio. |
+| `TELEGRAM_BOT_TOKEN` | From @BotFather. |
+| `TELEGRAM_CHAT_ID` | From step 4. |
 | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | From Upstash (Vercel's Upstash integration adds them as `KV_REST_API_URL` and `KV_REST_API_TOKEN`, which also work). |
 | `NOTIFY_MAX_PER_HOUR` | Optional, default 10. |
-| `NOTIFY_REPEAT_MIN` | Optional, minutes before the same plane can be texted again, default 30. |
+| `NOTIFY_REPEAT_MIN` | Optional, minutes before the same plane can be sent again, default 30. |
 
 Changing a variable takes effect on the next deployment (Vercel: Deployments, then Redeploy).
