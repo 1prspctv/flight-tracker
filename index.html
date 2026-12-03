@@ -471,7 +471,7 @@ $('pause').onclick=()=>{S.paused=!S.paused;$('pause').innerHTML=S.paused?PLAY:PA
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!S.paused)poll()});
 
 /* ---------- controls ---------- */
-const PRESETS={mi:[5,10,25,50,100],nm:[5,10,25,50,100]};
+const PRESETS={mi:[0.5,1,3,5,10,25,50,100],nm:[0.5,1,3,5,10,25,50,100]};
 function syncRadius(){
   $('rr').max=S.unit==='mi'?150:130;$('rr').value=S.r;$('rv').textContent=rStep(S.r)+' '+S.unit;
   $('presets').innerHTML=PRESETS[S.unit].map(p=>`<button type="button" data-p="${p}" class="${p==S.r?'on':''}">${p}</button>`).join('');
