@@ -508,8 +508,8 @@ $('locate').onclick=()=>{if(!navigator.geolocation){showToast('This browser cann
 
 /* ---------- start ---------- */
 $('place').textContent=S.label;$('q').value=S.label;syncRadius();placeRing(true);renderATC();render();
-if(link.custom||link.r||link.unit)shareLink();
-if(link.q){$('q').value=link.q;geocode(link.q).then(g=>{if(g)moveTo(g);else{showToast('Could not find the address in the link. Try adding a city.');poll()}}).catch(()=>{showToast('Address search is not answering. Try again in a moment.');poll()})}else poll();
+if((link.custom||link.r||link.unit)&&!link.q)shareLink(); // an address in the link keeps the link as is until it is found
+if(link.q){$('q').value=link.q;$('place').textContent='Finding the place in the link…';geocode(link.q).then(g=>{if(g)moveTo(g);else{$('place').textContent=S.label;showToast('Could not find the address in the link. Try adding a city.');poll()}}).catch(()=>{$('place').textContent=S.label;showToast('Address search is not answering. Try again in a moment.');poll()})}else poll();
 window.__overhead=S;
 }
 </script>
