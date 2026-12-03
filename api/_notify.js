@@ -136,11 +136,19 @@ async function findChats(env) {
   const cfg = settings(env);
   if (!cfg.botToken) throw new Error('Set TELEGRAM_BOT_TOKEN first');
   const me = await telegram(cfg, 'getMe'); // which bot the token belongs to, so the right one gets the message
-  const ups = await telegram(cfg, 'getUpdates', { limit: 100 });
+  const hook = await telegram(cfg, 'getWebhookInfo').catch(() => ({})); // a webhook would hide messages from getUpdates
+  if (hook.url) return { bot: '@' + me.username, chats: [], note: 'This bot sends its messages to another address (a webhook), so they never reach this page. Open this link again with &setup=clearhook added to stop that, then send the bot a new message.' };
+  const ups = await telegram(cfg, 'getUpdates', { limit: 100, timeout: 0 });
   const chats = new Map();
   for (const u of ups) { const c = (u.message || u.edited_message || u.channel_post || {}).chat; if (c) chats.set(c.id, { chatId: String(c.id), name: [c.first_name, c.last_name].filter(Boolean).join(' ') || c.title || c.username || '' }); }
   const bot = '@' + me.username;
   return { bot, chats: [...chats.values()], note: chats.size ? 'Put the chatId in TELEGRAM_CHAT_ID.' : `No messages yet: in Telegram, search for ${bot} (the bot this token belongs to), send it any message, then load this again. The bot doesn't reply.` };
+}
+async function clearHook(env) {
+  const cfg = settings(env);
+  if (!cfg.botToken) throw new Error('Set TELEGRAM_BOT_TOKEN first');
+  await telegram(cfg, 'deleteWebhook', { drop_pending_updates: false });
+  return { note: 'Done. Send the bot a new message, then open the &setup=chats link again.' };
 }
 async function sendTest(env) {
   const cfg = settings(env);
@@ -197,4 +205,4 @@ function seenInMemory(hex, repeatMin) {
   memSeen.set(hex, now); return true;
 }
 
-module.exports = { check, findChats, sendTest, settings, closestAhead, message, currentLeg };
+module.exports = { check, findChats, clearHook, sendTest, settings, closestAhead, message, currentLeg };
