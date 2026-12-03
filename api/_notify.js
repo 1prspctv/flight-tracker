@@ -135,10 +135,12 @@ async function sendAlert(cfg, body) {
 async function findChats(env) {
   const cfg = settings(env);
   if (!cfg.botToken) throw new Error('Set TELEGRAM_BOT_TOKEN first');
+  const me = await telegram(cfg, 'getMe'); // which bot the token belongs to, so the right one gets the message
   const ups = await telegram(cfg, 'getUpdates', { limit: 100 });
   const chats = new Map();
   for (const u of ups) { const c = (u.message || u.edited_message || u.channel_post || {}).chat; if (c) chats.set(c.id, { chatId: String(c.id), name: [c.first_name, c.last_name].filter(Boolean).join(' ') || c.title || c.username || '' }); }
-  return { chats: [...chats.values()], note: chats.size ? 'Put the chatId in TELEGRAM_CHAT_ID.' : 'No messages yet: open the bot in Telegram, press Start, then load this again.' };
+  const bot = '@' + me.username;
+  return { bot, chats: [...chats.values()], note: chats.size ? 'Put the chatId in TELEGRAM_CHAT_ID.' : `No messages yet: in Telegram, search for ${bot} (the bot this token belongs to), send it any message, then load this again. The bot doesn't reply.` };
 }
 async function sendTest(env) {
   const cfg = settings(env);
