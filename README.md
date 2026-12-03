@@ -2,6 +2,17 @@
 
 Overhead: a live flight tracker. Enter an address, pick a radius, and see every aircraft broadcasting ADS-B within it, with a summary list, a detail view per aircraft, and links to live ATC audio for the nearest airports on LiveATC.net.
 
+## Links to a place
+
+The page address can set where the map looks:
+
+- `?lat=37.7126&lon=-122.2197` (or `?ll=37.7126,-122.2197`) for coordinates
+- `?q=1 Airport Dr, Oakland, CA` for an address
+- `?airport=SFO` for an airport by IATA or ICAO code
+- Add `&r=2.5` for the radius, `&unit=nm` for nautical miles, and `&name=Home` to label the place
+
+The address bar updates as you move the map or change the radius, so you can copy it to share or bookmark the view.
+
 ## How it's built
 
 - `index.html` is the whole page (map, list, detail view, airport list for the ATC links).

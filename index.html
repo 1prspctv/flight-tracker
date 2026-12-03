@@ -203,10 +203,21 @@ const PLANE='M12 2c.8 0 1.3.9 1.3 2v5.2l8.2 4.9v2.1l-8.2-2.5v4.6l2.3 1.7V22L12 2
 const HELI='M11 3h2v5h7v2h-7v2.6a3 3 0 0 1 1 2.4c0 1.3-.6 2.3-1 3v3h-2v-3c-.4-.7-1-1.7-1-3a3 3 0 0 1 1-2.4V10H4V8h7z';
 
 let saved={};try{saved=JSON.parse(localStorage.getItem('overhead')||'{}')}catch(e){}
-const here=saved.custom?saved:{}; // a place the viewer chose; otherwise the default, Oakland International Airport
+/* A link can set the place and radius: ?lat=37.71&lon=-122.22, ?ll=37.71,-122.22, ?q=an address, ?airport=SFO, plus &r=5&unit=mi and &name=Home */
+const U=new URLSearchParams(location.search),num=k=>{const v=U.get(k);return v!=null&&v.trim()!==''&&Number.isFinite(+v)?+v:null};
+const link=(()=>{let la=num('lat'),lo=num('lon')??num('lng');const ll=(U.get('ll')||'').split(',');if(la==null&&ll.length===2&&ll.every(x=>x.trim()!==''&&Number.isFinite(+x))){la=+ll[0];lo=+ll[1]}
+  const name=(U.get('name')||'').trim().slice(0,80),out={};
+  if(la!=null&&lo!=null&&Math.abs(la)<=90&&Math.abs(lo)<=180)Object.assign(out,{custom:true,lat:la,lon:lo,label:name||`${la.toFixed(4)}, ${lo.toFixed(4)}`,sub:name?`${la.toFixed(4)}, ${lo.toFixed(4)}`:'Coordinates'});
+  else if(U.get('airport')){const c=U.get('airport').trim().toUpperCase(),a=AIRPORTS.find(a=>a[0]===c||a[1]===c);if(a)Object.assign(out,{custom:true,lat:a[3],lon:a[4],label:name||a[2],sub:a[1]||a[0]})}
+  const q=(U.get('q')||U.get('address')||'').trim();if(!out.custom&&q)out.q=q.slice(0,200);
+  const u=U.get('unit');if(u==='mi'||u==='nm')out.unit=u;const r=num('r');if(r!=null&&r>0)out.r=Math.min(u==='nm'?130:150,r);
+  return out})();
+const here=link.custom?link:saved.custom?saved:{}; // a place from the link, else one the viewer chose, else the default, Oakland International Airport
 const S={custom:!!saved.custom,lat:here.lat??37.7126,lon:here.lon??-122.2197,label:here.label??'Oakland International Airport',sub:here.sub??'Oakland, California',
-  unit:saved.unit??'mi',r:Math.max(0.1,Math.round((+saved.r||25)*10)/10),ac:[],hist:new Map(),src:'',sel:null,last:null,paused:false,timer:null,ctrl:null,routes:new Map(),photos:new Map(),fails:0,next:0};
-const save=()=>{try{localStorage.setItem('overhead',JSON.stringify({custom:S.custom,lat:S.lat,lon:S.lon,label:S.label,sub:S.sub,unit:S.unit,r:S.r}))}catch(e){}};
+  unit:link.unit??saved.unit??'mi',r:Math.max(0.1,Math.round((+(link.r??saved.r)||25)*10)/10),ac:[],hist:new Map(),src:'',sel:null,last:null,paused:false,timer:null,ctrl:null,routes:new Map(),photos:new Map(),fails:0,next:0};
+const shareLink=()=>{try{const u=new URLSearchParams();u.set('lat',S.lat.toFixed(5));u.set('lon',S.lon.toFixed(5));u.set('r',String(Math.round(S.r*10)/10));if(S.unit!=='mi')u.set('unit',S.unit);
+  if(S.label&&!/^-?\d/.test(S.label))u.set('name',S.label);history.replaceState(null,'','?'+u.toString().replace(/%2C/g,','))}catch(e){}};
+const save=()=>{shareLink();try{localStorage.setItem('overhead',JSON.stringify({custom:S.custom,lat:S.lat,lon:S.lon,label:S.label,sub:S.sub,unit:S.unit,r:S.r}))}catch(e){}};
 const rStep=v=>Math.max(0.1,Math.round((+v||0.1)*10)/10); // radius in 0.1 steps
 const rNM=()=>S.unit==='mi'?S.r*NM_PER_MI:S.r;
 const fmtD=nm=>{const v=S.unit==='mi'?nm/NM_PER_MI:nm;return (v<10?v.toFixed(1):Math.round(v).toLocaleString('en-US'))+' '+S.unit};
@@ -496,7 +507,9 @@ $('locate').onclick=()=>{if(!navigator.geolocation){showToast('This browser cann
   navigator.geolocation.getCurrentPosition(p=>moveTo({lat:p.coords.latitude,lon:p.coords.longitude,label:'Your location',sub:`${p.coords.latitude.toFixed(3)}, ${p.coords.longitude.toFixed(3)}`}),()=>showToast('Location was not shared.'),{enableHighAccuracy:false,timeout:10000})};
 
 /* ---------- start ---------- */
-$('place').textContent=S.label;$('q').value=S.label;syncRadius();placeRing(true);renderATC();render();poll();
+$('place').textContent=S.label;$('q').value=S.label;syncRadius();placeRing(true);renderATC();render();
+if(link.custom||link.r||link.unit)shareLink();
+if(link.q){$('q').value=link.q;geocode(link.q).then(g=>{if(g)moveTo(g);else{showToast('Could not find the address in the link. Try adding a city.');poll()}}).catch(()=>{showToast('Address search is not answering. Try again in a moment.');poll()})}else poll();
 window.__overhead=S;
 }
 </script>
