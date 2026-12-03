@@ -1,4 +1,4 @@
-// Flight alerts: when a plane comes within a set distance (1 to 5 miles) of one address, send a Telegram message.
+// Flight alerts: when a plane comes within a set distance (0.1 to 5 miles) of one address, send a Telegram message.
 // A scheduler calls /api/notify about once a minute (Vercel's free plan only runs its own cron once a day,
 // so an outside scheduler such as cron-job.org does the calling). Each call:
 //   1. gets the aircraft near the address from the same feeds the page uses,
@@ -68,7 +68,7 @@ function norm(a) {
 
 // ---- settings -------------------------------------------------------------------------------------------
 function settings(env) {
-  const radiusMi = Math.min(5, Math.max(1, Number(env.NOTIFY_RADIUS_MI) || 3));
+  const radiusMi = Math.round(Math.min(5, Math.max(0.1, Number(env.NOTIFY_RADIUS_MI) || 3)) * 10) / 10; // 0.1 to 5 miles, in 0.1-mile steps
   return {
     lat: Number(env.NOTIFY_LAT), lon: Number(env.NOTIFY_LON), address: (env.NOTIFY_ADDRESS || '').trim(),
     radiusMi,

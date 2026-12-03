@@ -13,7 +13,7 @@ Data: adsb.lol, adsb.fi, airplanes.live (community ADS-B, about 1 request per se
 
 ## Flight alerts on Telegram (optional)
 
-`/api/notify` sends a Telegram message when a plane comes within 1 to 5 miles of one address. It does nothing until it is set up.
+`/api/notify` sends a Telegram message when a plane comes within 0.1 to 5 miles of one address. It does nothing until it is set up.
 
 - **How it checks:** an outside scheduler (for example cron-job.org, free) calls `/api/notify?key=<CRON_SECRET>` once a minute. Vercel's own cron runs only once a day on the free plan, so it can't do this. Each check also looks along each plane's path for the next 75 seconds, so a fast plane that crosses the circle between two checks still counts. Planes on the ground are left out.
 - **Once per plane:** Upstash Redis (free tier) remembers which planes were already sent, for 30 minutes by default. It also caps alerts per hour.
@@ -32,7 +32,7 @@ Setup:
 | --- | --- |
 | `CRON_SECRET` | Any long random string. Calls without it are refused. |
 | `NOTIFY_ADDRESS` | The address to watch (or set `NOTIFY_LAT` and `NOTIFY_LON` instead). |
-| `NOTIFY_RADIUS_MI` | 1 to 5, default 3. |
+| `NOTIFY_RADIUS_MI` | 0.1 to 5 miles in 0.1-mile steps (for example 1.5), default 3. |
 | `TELEGRAM_BOT_TOKEN` | From @BotFather. |
 | `TELEGRAM_CHAT_ID` | From step 4. |
 | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | From Upstash (Vercel's Upstash integration adds them as `KV_REST_API_URL` and `KV_REST_API_TOKEN`, which also work). |
