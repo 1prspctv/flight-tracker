@@ -109,15 +109,29 @@ async function home(cfg) {
 
 // ---- the message --------------------------------------------------------------------------------------------
 const code = (p) => p.iata || p.icao;
+// Airline callsigns use the 3-letter ICAO code (UAL794); people know the flight by the 2-letter IATA code (UA794).
+function flightNumber(p, airline) {
+  const m = /^([A-Z]{3})(\d[0-9A-Z]*)$/.exec(p.cs || '');
+  if (m && airline && airline.iata && (!airline.icao || airline.icao === m[1])) return airline.iata + m[2];
+  return p.cs || p.reg || p.hex.toUpperCase();
+}
+// The alert, one fact to a line so it reads at a glance on a lock screen.
 function message(p, h, leg, airline, radiusMi) {
   const mi = distNm(h.lat, h.lon, p.lat, p.lon) / NM_PER_MI, aheadMi = closestAhead(p, h) / NM_PER_MI;
-  let where = mi < 0.3 ? 'right overhead' : `${mi.toFixed(1)} mi ${compass(brg(h.lat, h.lon, p.lat, p.lon))}`;
+  let where = mi < 0.3 ? 'Right overhead' : `${mi.toFixed(1)} mi ${compass(brg(h.lat, h.lon, p.lat, p.lon))} of you`;
   if (mi > radiusMi) where += aheadMi < 0.3 ? ', about to pass overhead' : `, about to pass ${aheadMi.toFixed(1)} mi away`; // still outside, crossing before the next check
   const climb = p.vr == null ? '' : p.vr > 500 ? ', climbing' : p.vr < -500 ? ', descending' : '';
-  const alt = p.alt == null ? '' : ` at ${Math.round(p.alt).toLocaleString('en-US')} ft${climb}`;
-  const name = p.cs || p.reg || p.hex.toUpperCase();
-  const bits = [airline && airline !== name ? airline : '', leg ? `${code(leg.origin)} to ${code(leg.destination)}` : '', p.type, p.reg && p.reg !== name ? p.reg : ''].filter(Boolean);
-  return `Plane within ${radiusMi} mi: ${name}${bits.length ? ' (' + bits.join(', ') + ')' : ''}, ${where}${alt}.`;
+  if (p.alt != null) where += ` at ${Math.round(p.alt).toLocaleString('en-US')} ft${climb}`;
+  const fn = flightNumber(p, airline), name = airline && airline.name;
+  const lines = [
+    `Plane within ${radiusMi} mi`,
+    `Flight ${fn}${name ? ' (' + name + ')' : ''}${p.cs && p.cs !== fn ? ', callsign ' + p.cs : ''}`,
+    leg ? `${code(leg.origin)} → ${code(leg.destination)}${leg.origin.city && leg.destination.city ? ` (${leg.origin.city} to ${leg.destination.city})` : ''}` : 'Departure and arrival unknown',
+    `Speed ${p.gs != null ? Math.round(p.gs * 1.15078) + ' mph' : 'unknown'}, heading ${p.trk != null ? Math.round(p.trk) + '° ' + compass(p.trk) : 'unknown'}`,
+    where,
+    [p.type, p.reg && p.reg !== fn ? p.reg : ''].filter(Boolean).join(' · '),
+  ];
+  return lines.filter(Boolean).join('\n');
 }
 
 // ---- Telegram ----------------------------------------------------------------------------------------------
@@ -182,7 +196,7 @@ async function check(env, opts = {}) {
   for (const { p } of hits) {
     let route = null;
     if (p.cs) { const r = await relay({ kind: 'route', callsign: p.cs }).catch(() => null); route = r && r.status === 200 && r.body.legs ? r.body : null; }
-    const text = message(p, h, currentLeg(p, route), route && route.airline && route.airline.name, cfg.radiusMi);
+    const text = message(p, h, currentLeg(p, route), route && route.airline, cfg.radiusMi);
     if (!live) { out.sent.push({ hex: p.hex, text, sent: false }); continue; }
     // once per plane per NOTIFY_REPEAT_MIN minutes: SET .. NX only succeeds the first time
     const first = cfg.redisUrl ? await redis(cfg, 'SET', 'notify:seen:' + p.hex, '1', 'NX', 'EX', cfg.repeatMin * 60) : seenInMemory(p.hex, cfg.repeatMin);
